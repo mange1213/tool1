@@ -441,6 +441,79 @@ function saveSettings(){db.settings.name='Tool Management';db.settings.dueDays=M
 function loadSettings(){$('setName').value=db.settings.name;$('setDue').value=db.settings.dueDays;$('setSoon').value=db.settings.soonDays;$('setNotify').checked=!!db.settings.notifications;if($('autoBackup'))$('autoBackup').checked=db.settings.autoBackup}
 async function requestNotifications(){if(!('Notification'in window))return alert('Notifications are not supported by this browser.');let p=await Notification.requestPermission();db.settings.notifications=p==='granted';saveSettings()}
 let notified=new Set();function notifyDue(overdue,soon){if(!db.settings.notifications||!('Notification'in window)||Notification.permission!=='granted')return;overdue.concat(soon).forEach(l=>{if(!notified.has(l.id)){new Notification(l.due<today()?'Tool Management — Overdue':'Tool Management — Due soon',{body:`${l.toolName} ×${l.qty} • ${l.worker} • due ${l.due}`});notified.add(l.id)}})}
+function openTool(id=''){
+  const existing=id?db.tools.find(x=>String(x.id)===String(id)):null;
+  if(id&&!existing)return alert('This equipment record could not be found. Please refresh the page.');
+  const x=existing||{name:'',equip:'',serial:'',category:'Uncategorised',make:'',qty:1,weightKg:0};
+  $('modalbox').innerHTML=`<h2>${existing?'Edit Equipment':'Add Equipment'}</h2>
+    <div class="grid">
+      <div><label for="toolNameInput">Equipment / Tool Name *</label><input id="toolNameInput" value="${esc(x.name||'')}" placeholder="Enter equipment name" required></div>
+      <div><label for="toolEquipInput">Equipment Number</label><input id="toolEquipInput" value="${esc(x.equip||'')}" placeholder="Enter equipment number"></div>
+      <div><label for="toolSerialInput">Serial Number</label><input id="toolSerialInput" value="${esc(x.serial||'')}" placeholder="Enter serial number"></div>
+      <div><label for="toolCategoryInput">Category</label><input id="toolCategoryInput" list="toolCategoryOptions" value="${esc(x.category||'Uncategorised')}" placeholder="Enter or choose category"><datalist id="toolCategoryOptions">${[...new Set([...db.categories,...db.tools.map(t=>t.category).filter(Boolean)])].map(c=>`<option value="${esc(c)}"></option>`).join('')}</datalist></div>
+      <div><label for="toolMakeInput">Make / Model</label><input id="toolMakeInput" value="${esc(x.make||'')}" placeholder="Enter make or model"></div>
+      <div><label for="toolQtyInput">Total Quantity *</label><input id="toolQtyInput" type="number" min="1" step="1" value="${Math.max(1,Number(x.qty)||1)}"></div>
+      <div><label for="toolWeightInput">Weight (kg)</label><input id="toolWeightInput" type="number" min="0" step="0.01" value="${Math.max(0,Number(x.weightKg)||0)}"></div>
+    </div><p class="muted">Fields marked * are required. Existing checkout and condition records are kept when editing.</p>
+    <div class="toolbar"><button class="btn green" onclick="saveTool('${existing?existing.id:''}')">Save Equipment</button><button class="btn gray" onclick="closeModal()">Cancel</button></div>`;
+  $('modal').classList.add('show');
+  setTimeout(()=>$('toolNameInput')?.focus(),50);
+}
+function saveTool(id=''){
+  const name=$('toolNameInput')?.value.trim()||'',equip=$('toolEquipInput')?.value.trim()||'',serial=$('toolSerialInput')?.value.trim()||'',category=$('toolCategoryInput')?.value.trim()||'Uncategorised',make=$('toolMakeInput')?.value.trim()||'',qty=Number($('toolQtyInput')?.value),weightKg=Number($('toolWeightInput')?.value||0);
+  if(!name)return alert('Please enter the equipment / tool name.');
+  if(!Number.isInteger(qty)||qty<1)return alert('Quantity must be a whole number of at least 1.');
+  if(!Number.isFinite(weightKg)||weightKg<0)return alert('Enter a valid weight of 0 or more.');
+  const duplicate=db.tools.find(t=>String(t.id)!==String(id)&&((equip&&String(t.equip||'').trim().toLowerCase()===equip.toLowerCase())||(serial&&String(t.serial||'').trim().toLowerCase()===serial.toLowerCase())));
+  if(duplicate)return alert('An equipment record already uses this equipment number or serial number.');
+  const old=id?db.tools.find(t=>String(t.id)===String(id)):null;
+  if(id&&!old)return alert('This equipment record could not be found. Please refresh the page.');
+  const committed=Math.max(0,Number(old?.outQty)||0)+Math.max(0,Number(old?.damagedQty)||0)+Math.max(0,Number(old?.missingQty)||0);
+  if(qty<committed)return alert(`Total quantity cannot be less than ${committed}, because that quantity is currently booked out, damaged or missing.`);
+  const item={...(old||{}),id:old?old.id:uid(),name,equip,serial,category,make,qty,weightKg,outQty:old?.outQty||0,damagedQty:old?.damagedQty||0,missingQty:old?.missingQty||0,status:old?.status||'Available',archived:false};
+  if(old){db.tools=db.tools.map(t=>t.id===old.id?item:t)}else db.tools.push(item);
+  if(category&&!db.categories.some(c=>String(c).toLowerCase()===category.toLowerCase()))db.categories.push(category);
+  db.categories.sort((a,b)=>a.localeCompare(b));
+  closeModal();save();
+}
+function openWorker(id=''){
+  const existing=id?db.workers.find(x=>String(x.id)===String(id)):null;
+  if(id&&!existing)return alert('This worker could not be found. Please refresh the page.');
+  const x=existing||{name:'',emp:''};
+  $('modalbox').innerHTML=`<h2>${existing?'Edit Worker':'Add Worker'}</h2>
+    <div class="grid"><div><label for="workerNameInput">Worker Name *</label><input id="workerNameInput" value="${esc(x.name||'')}" placeholder="Enter worker full name" required></div>
+    <div><label for="workerEmpInput">Employee Number</label><input id="workerEmpInput" value="${esc(x.emp||'')}" placeholder="Enter employee number"></div></div>
+    <div class="toolbar"><button class="btn green" onclick="saveWorker('${existing?existing.id:''}')">Save Worker</button><button class="btn gray" onclick="closeModal()">Cancel</button></div>`;
+  $('modal').classList.add('show');setTimeout(()=>$('workerNameInput')?.focus(),50);
+}
+function saveWorker(id=''){
+  const name=$('workerNameInput')?.value.trim()||'',emp=$('workerEmpInput')?.value.trim()||'';
+  if(!name)return alert('Please enter the worker name.');
+  const duplicate=db.workers.find(w=>String(w.id)!==String(id)&&((emp&&String(w.emp||'').trim().toLowerCase()===emp.toLowerCase())||String(w.name||'').trim().toLowerCase()===name.toLowerCase()));
+  if(duplicate)return alert('A worker with this name or employee number already exists.');
+  const old=id?db.workers.find(w=>String(w.id)===String(id)):null;
+  if(id&&!old)return alert('This worker could not be found. Please refresh the page.');
+  if(old){old.name=name;old.emp=emp;db.loans.filter(l=>!l.returned&&l.workerId===old.id).forEach(l=>{l.worker=name;l.emp=emp});db.events.filter(e=>e.workerId===old.id).forEach(e=>{e.worker=name;e.emp=emp})}
+  else db.workers.push({id:uid(),name,emp});
+  closeModal();save();
+}
+function deleteWorker(id){
+  const worker=db.workers.find(w=>String(w.id)===String(id));if(!worker)return;
+  if(db.loans.some(l=>String(l.workerId)===String(id)&&!l.returned))return alert('This worker still has equipment checked out. Check it in first.');
+  if(!confirm(`Permanently delete ${worker.name}? Their history records will remain.`))return;
+  db.workers=db.workers.filter(w=>String(w.id)!==String(id));save();
+}
+function archiveTool(id){
+  const tool=db.tools.find(t=>String(t.id)===String(id));if(!tool)return;
+  if(db.loans.some(l=>String(l.toolId)===String(id)&&!l.returned))return alert('This equipment is currently booked out. Check it in before archiving it.');
+  if(!confirm(`Remove / archive ${tool.name}? It will no longer appear as available equipment.`))return;
+  tool.archived=true;tool.status='Archived';save();
+}
+function toolHistory(id){
+  const tool=db.tools.find(t=>String(t.id)===String(id));if(!tool)return;
+  const events=db.events.filter(e=>String(e.toolId)===String(id));
+  $('modalbox').innerHTML=`<h2>${esc(tool.name)} — History</h2><p class="muted">${esc(tool.equip||'')} • ${esc(tool.serial||'')}</p><div style="overflow-x:auto"><table><thead><tr><th>Date / Time</th><th>Action</th><th>Worker</th><th>Qty</th><th>Notes</th></tr></thead><tbody>${events.map(e=>`<tr><td>${esc(e.time||'')}</td><td>${esc(e.type||'')}</td><td>${esc(e.worker||'')}</td><td>${esc(e.qty||'')}</td><td>${esc(e.notes||e.reason||'')}</td></tr>`).join('')||'<tr><td colspan="5" class="muted">No history recorded for this equipment.</td></tr>'}</tbody></table></div><br><button class="btn gray" onclick="closeModal()">Close</button>`;$('modal').classList.add('show');
+}
 function manageCategories(){let cats=[...new Set(db.categories)].sort();$('modalbox').innerHTML=`<h2>Equipment Categories</h2><p class="muted">Delete a category only when no equipment is using it.</p><div class="toolbar"><input id="newCat" placeholder="New category"><button class="btn" onclick="addCategory()">Add Category</button></div><div>${cats.map(c=>`<div style="padding:8px;border-bottom:1px solid #ddd"><b>${esc(c)}</b> <span class="muted">(${db.tools.filter(t=>t.category===c&&!t.archived).length} active)</span><button class="btn small red right" onclick="deleteCategory('${encodeURIComponent(c)}')">Delete</button></div>`).join('')||'<p class="muted">No categories.</p>'}</div><br><button class="btn gray" onclick="closeModal()">Close</button>`;$('modal').classList.add('show')}
 function addCategory(){let c=$('newCat').value.trim();if(!c)return;if(db.categories.some(x=>x.toLowerCase()===c.toLowerCase()))return alert('Category already exists.');db.categories.push(c);db.categories.sort();save();manageCategories()}
 function deleteCategory(enc){let c=decodeURIComponent(enc);if(db.tools.some(t=>!t.archived&&t.category===c))return alert('This category is still used by active equipment. Change those equipment categories first.');db.categories=db.categories.filter(x=>x!==c);save();manageCategories()}
